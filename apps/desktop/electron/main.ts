@@ -362,6 +362,7 @@ import { resolveIpcFileReadPath, resolveMediaStreamFile, resolvePreviewTargetPat
 import { resolveDesktopClientVersion } from './local-runtime-version'
 import { localSkinProfileKey, registerLocalSkinIpc } from './local-skin'
 import { ACTIVE_LOG_POLL_MS, planLogRotation, reclaimActiveLogIfOversized } from './log-rotation'
+import { fetchJsonWithLoopbackToken, waitForLoopbackRemote } from './loopback-token-refresh'
 import { registerMachineProfile } from './machine-profile'
 import { resolveMainHermesHome } from './main-hermes-home'
 import { createMainProcessLagWatchdog } from './main-process-lag-watchdog'
@@ -8081,6 +8082,8 @@ function rememberRemoteWsHeaders(wsUrl, headers = {}) {
   remoteWsHeaderStore.remember(wsUrl, headers)
 }
 
+const loopbackTokenDeps = { log: rememberLog, rememberWsHeaders: rememberRemoteWsHeaders }
+
 // Decrypted header sources, memoized against the two config caches this
 // process already keys off mtime. onBeforeSendHeaders now runs on every OAuth
 // partition as well as defaultSession, so without this every subresource
@@ -11376,7 +11379,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false) {
         signal: localBackendLifecycle.signal,
         assertCurrentAttempt: () => backendConnectionState.assertCurrentAttempt(connectionAttempt),
         advanceBootProgress,
-        waitForRemote: waitForRemoteHermes,
+        waitForRemote: remote => waitForLoopbackRemote(remote, waitForRemoteHermes, loopbackTokenDeps),
         readProfiles: descriptor => getJsonForBackend(descriptor, '/api/profiles', { timeoutMs: 8_000 }),
         readStatus: descriptor => getJsonForBackend(descriptor, '/api/status', { timeoutMs: 8_000 }),
         connectionProfile: desktopProfilePreferences.connectionProfile,
@@ -14752,7 +14755,7 @@ async function fetchJsonForBackend(
     })
   }
 
-  return fetchJson(url, descriptor.token, {
+  return fetchJsonWithLoopbackToken(loopbackTokenDeps, fetchJson, descriptor, url, {
     method: opts.method,
     body: opts.body,
     upload: opts.upload,

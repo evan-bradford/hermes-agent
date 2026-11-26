@@ -158,6 +158,7 @@ import { singleFlightSessionResume } from '../use-prompt-actions/single-flight-r
 
 import { branchThroughRowId } from './branch-boundary'
 import { branchCreateKey } from './branch-create-key'
+import { resolveBranchParent } from './branch-parent'
 import type { SessionCreateOverrides } from './create-overrides'
 import { markSessionCreatedThisRun, sessionCreatedThisRun } from './created-this-run'
 import { captureDisplayHydration } from './display-hydration'
@@ -2954,13 +2955,8 @@ export function useSessionActions({
       // Right-clicking a session outside the paginated sidebar window is a cache
       // miss: resolve it (cache → active backend → cross-profile) so the branch
       // is created on the parent's OWNING profile, not whichever is live (#67603).
-      // cachedSessionRow spans Recents, cron/messaging and the profile-scoped
-      // project tree, and prefers the self-describing row — an ownerless legacy
-      // Recents copy of the same id must not mask the row carrying the owner.
-      const stored =
-        cachedSessionRow(storedSessionId) ?? (sessionProfile ? undefined : await resolveStoredSession(storedSessionId))
-
-      const profile = sessionProfile ?? stored?.profile
+      // A forwarded row profile is that owner, and fail-closed (branch-parent.ts).
+      const { profile, stored } = await resolveBranchParent(storedSessionId, sessionProfile)
 
       // An exact owner from the parent row — connection AND profile. Undefined
       // for an untagged row, which keeps the ambient/profile-only path.

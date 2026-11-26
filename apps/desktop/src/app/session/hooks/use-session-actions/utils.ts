@@ -72,6 +72,7 @@ import {
   livePlaceOnCommittedPage,
   replyAfterLastTool
 } from './committed-reply'
+import { explicitSessionOwner, rowStampedForProfile } from './explicit-session-owner'
 import { chatMessageArraysEquivalent, chatMessagesEquivalent } from './message-equivalence'
 import {
   isLiveTailRow,
@@ -1902,13 +1903,14 @@ function projectTreeSessions(): SessionInfo[] {
 // "Best" means self-describing: the same conversation can appear both as an
 // ownerless legacy Recents copy and as a profile-stamped project-tree row, and
 // picking the ownerless one throws away the only routing information we have.
-export function cachedSessionRow(storedSessionId: string): SessionInfo | undefined {
+// `profile` restricts the pick to rows stamped with that owning profile.
+export function cachedSessionRow(storedSessionId: string, profile?: string): SessionInfo | undefined {
   const candidates = [
     ...$sessions.get(),
     ...$cronSessions.get(),
     ...$messagingSessions.get(),
     ...projectTreeSessions()
-  ].filter(session => sessionMatchesStoredId(session, storedSessionId))
+  ].filter(session => sessionMatchesStoredId(session, storedSessionId) && rowStampedForProfile(session, profile))
 
   return (
     candidates.find(session => session.connection_id?.trim()) ??
@@ -1921,7 +1923,7 @@ export type StoredSessionProbe = { status: 'found'; session: SessionInfo } | { s
 
 export async function resolveStoredSession(
   storedSessionId: string,
-  ownerRoute?: SessionProfileRoute
+  ownerRoute?: SessionOwnerScope
 ): Promise<SessionInfo | undefined> {
   const result = await probeStoredSession(storedSessionId, ownerRoute)
 
@@ -1932,10 +1934,11 @@ export async function resolveStoredSession(
  *  every rung answered an explicit session 404 (a 5xx, a network failure or a
  *  bare 404 from a proxy is `inconclusive`), and — without an owner — only once
  *  the profile inventory is known, or a single-profile sweep would vouch for
- *  ids that live on a profile not yet listed (#125678). */
+ *  ids that live on a profile not yet listed (#125678). An explicit owner (an
+ *  exact route, or the owning row's profile stamp) is fail-closed. */
 export async function probeStoredSession(
   storedSessionId: string,
-  ownerRoute?: SessionProfileRoute
+  ownerRoute?: SessionOwnerScope
 ): Promise<StoredSessionProbe> {
   let allGone = true
 
@@ -1948,27 +1951,16 @@ export async function probeStoredSession(
   // must reject its own stale response (see upsertResolvedSession).
   const tombstoneGenerationsAtRequestStart = captureSessionTombstoneGenerations()
 
-  const cached = cachedSessionRow(storedSessionId)
+  const owner = explicitSessionOwner(ownerRoute)
+  const cached = cachedSessionRow(storedSessionId, owner?.cacheProfile)
 
-  if (ownerRoute) {
-    const scope = {
-      connectionId: ownerRoute.connectionId,
-      profile: ownerRoute.targetProfile || ownerRoute.profile
-    }
-
-    const cachedOwnerMatches =
-      cached &&
-      cached.connection_id === ownerRoute.connectionId &&
-      (!cached.profile || normalizeProfileKey(cached.profile) === normalizeProfileKey(ownerRoute.profile))
-
-    if (cached && cachedOwnerMatches) {
+  if (owner) {
+    if (cached && owner.owns(cached)) {
       return { status: 'found', session: cached }
     }
 
     try {
-      const session = await getSession(storedSessionId, scope)
-      session.profile = normalizeProfileKey(ownerRoute.profile)
-      session.connection_id = ownerRoute.connectionId
+      const session = Object.assign(await getSession(storedSessionId, owner.scope), owner.stamp)
       upsertResolvedSession(session, storedSessionId, tombstoneGenerationsAtRequestStart)
 
       return { status: 'found', session }
