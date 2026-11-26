@@ -8,9 +8,11 @@ import os
 import re
 import sys
 import threading
+from functools import lru_cache
 from pathlib import Path, PurePath
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from hermes_cli._subprocess_compat import bounded_git_probe
 from hermes_constants import (
     get_config_path,
     get_skills_dir,
@@ -564,12 +566,65 @@ def _project_trusted_dirs_from_config() -> set[Path]:
     return result
 
 
-def is_project_root_trusted(root: Path) -> bool:
-    """True when *root* is listed in ``skills.trusted_project_dirs``."""
+class _GitProbeFailed(Exception):
+    """git could not say whether a root is a linked worktree (never cached)."""
+
+
+def _linked_worktree_parent(root: Path) -> Optional[Path]:
+    """Main checkout of *root* when *root* is in a LINKED worktree, else None.
+
+    A linked worktree's git dir differs from the shared common dir; a main checkout's (or one of
+    its subdirectories') does not, so it never "inherits" from itself. Raises ``_GitProbeFailed``
+    when git cannot answer, so "not a linked worktree" (cacheable) stays distinct from "unknown".
+    """
+    out = bounded_git_probe(["git", "-C", str(root), "rev-parse", "--git-dir", "--git-common-dir"], timeout=5)
+    git_dir, _, common = out.partition("\n")
+    if not common:
+        raise _GitProbeFailed(f"git rev-parse --git-common-dir failed in {root}")
     try:
-        return Path(root).resolve() in _project_trusted_dirs_from_config()
+        # Relative answers are relative to *root*; an absolute one replaces it in the join.
+        common_dir = (Path(root) / common).resolve()
+        return None if (Path(root) / git_dir).resolve() == common_dir else common_dir.parent
+    except OSError as exc:
+        raise _GitProbeFailed(str(exc)) from exc
+
+
+@lru_cache(maxsize=256)
+def _worktree_parent_cached(root_str: str) -> Optional[Path]:
+    """Process-wide cache of :func:`_linked_worktree_parent`: a FILESYSTEM fact only.
+
+    One backend process serves every profile, so the cached value must never be a trust
+    VERDICT (whichever profile asked first would answer for all of them). A failed git probe
+    raises, and ``lru_cache`` does not cache exceptions, so a lookup racing
+    ``git worktree add`` is retried rather than pinned.
+    """
+    return _linked_worktree_parent(Path(root_str))
+
+
+def _inherits_trust_from_parent_repo(root_str: str) -> bool:
+    """Whether *root* is a linked worktree of an explicitly trusted repository.
+
+    A worktree is not a new trust decision: it is the same repository at another revision.
+    Without this, every worktree silently drops repo-only skills while still loading
+    same-named profile skills, so the session reads as healthy. Resolved at read time so it
+    covers every creation path (desktop "New worktree", ``hermes -w``, bare
+    ``git worktree add``); the trust list is read from the ACTIVE profile on every call.
+    """
+    try:
+        parent = _worktree_parent_cached(root_str)
+    except _GitProbeFailed:
+        return False
+    return parent is not None and parent in _project_trusted_dirs_from_config()
+
+
+def is_project_root_trusted(root: Path) -> bool:
+    """True when *root* is listed in ``skills.trusted_project_dirs``, or is a linked
+    worktree of a listed repository (see :func:`_inherits_trust_from_parent_repo`)."""
+    try:
+        resolved = Path(root).resolve()
     except OSError:
         return False
+    return resolved in _project_trusted_dirs_from_config() or _inherits_trust_from_parent_repo(str(resolved))
 
 
 def _candidate_project_skills_dirs(root: Path) -> list[Path]:
