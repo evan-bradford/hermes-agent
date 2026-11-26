@@ -18,7 +18,7 @@ import {
 } from '@/store/layout'
 import { notifyError } from '@/store/notifications'
 import type { AgentProfileRoute } from '@/store/profile'
-import { removeWorktreePath } from '@/store/projects'
+import { $projects, removeWorktreePath } from '@/store/projects'
 
 import { SidebarRowStack } from '../chrome'
 
@@ -30,7 +30,8 @@ import {
   overlayRepoLanes,
   type SidebarProjectTree,
   type SidebarSessionGroup,
-  type SidebarWorkspaceTree
+  type SidebarWorkspaceTree,
+  worktreesOwnedByProject
 } from './workspace-groups'
 import { WorkspaceAddButton, WorkspaceHeader, WorkspaceShowMoreRow } from './workspace-header'
 
@@ -56,6 +57,10 @@ export function EnteredProjectContent({
   liveSessions?: SessionInfo[]
   removedSessionIds?: ReadonlySet<string>
 }) {
+  // `git worktree list` is repo-wide; list only the lanes this project owns.
+  const explicitProjects = useStore($projects)
+  const lanesOwnerId = project.isAuto || project.isNoProject || project.connectionId ? null : project.id
+
   if (!project.repos.length) {
     return null
   }
@@ -73,7 +78,9 @@ export function EnteredProjectContent({
     <>
       {project.repos.map(repo => (
         <RepoFlatSection
-          discoveredWorktrees={repo.path ? repoWorktrees?.[repo.path] : undefined}
+          discoveredWorktrees={
+            repo.path ? worktreesOwnedByProject(repoWorktrees?.[repo.path], lanesOwnerId, explicitProjects) : undefined
+          }
           key={repo.id}
           liveSessions={liveSessions}
           onNewSession={owned.onNewSession}

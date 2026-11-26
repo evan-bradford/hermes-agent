@@ -390,6 +390,56 @@ export function mergeRepoWorktreeGroups(
   return sortWorktreeGroups(merged)
 }
 
+/**
+ * The repo's `git worktree list` cut down to the lanes an entered project owns.
+ * The list is repo-wide, so when several projects anchor lanes of one shared repo
+ * (one project per department, each on its own worktree), every project would
+ * otherwise list every other project's lanes as empty rows. A worktree is kept
+ * when the longest-prefix folder match over all explicit projects, the rule that
+ * files sessions (`_FolderIndex` in `tui_gateway/project_tree.py`, mirrored by
+ * {@link liveSessionProjectId}), lands on this project; ties keep the earliest
+ * project, as the backend's scan order does. So the primary checkout stays only
+ * in the project that owns the repo root, and a project anchored on one lane
+ * lists just that lane. Kanban task worktrees pass through (they fold into the
+ * kanban bucket). `projectId` null (auto projects, Home, another gateway's
+ * project) or an id missing from `explicitProjects` returns the list unchanged.
+ */
+export function worktreesOwnedByProject(
+  worktrees: HermesGitWorktree[] | undefined,
+  projectId: null | string,
+  explicitProjects: ProjectInfo[]
+): HermesGitWorktree[] | undefined {
+  const live = explicitProjects.filter(project => !project.archived)
+
+  if (!worktrees?.length || !projectId || !live.some(project => project.id === projectId)) {
+    return worktrees
+  }
+
+  const ownerOf = (path: string): null | string => {
+    let ownerId: null | string = null
+    let bestLen = -1
+
+    for (const project of live) {
+      for (const folder of project.folders) {
+        const len = comparisonSegments(folder.path).length
+
+        if (len > bestLen && isPathUnder(folder.path, path)) {
+          bestLen = len
+          ownerId = project.id
+        }
+      }
+    }
+
+    return ownerId
+  }
+
+  return worktrees.filter(worktree => {
+    const path = worktree.path?.trim()
+
+    return !path || Boolean(kanbanWorktreeDir(path)) || ownerOf(path) === projectId
+  })
+}
+
 // ── Live session overlay ─────────────────────────────────────────────────────
 // The backend tree is a snapshot (sessions with >=1 message, refreshed on a
 // turn boundary). For parity with the flat Recents list — instant insertion of

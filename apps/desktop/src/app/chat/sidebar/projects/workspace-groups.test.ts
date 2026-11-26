@@ -21,7 +21,8 @@ import {
   sessionProjectColor,
   type SidebarProjectTree,
   type SidebarSessionGroup,
-  sortWorktreeGroups
+  sortWorktreeGroups,
+  worktreesOwnedByProject
 } from './workspace-groups'
 
 // The grouping itself now lives on the backend (tui_gateway/project_tree.py,
@@ -1502,5 +1503,73 @@ describe('project filter row rule (#97762)', () => {
 
     expect(sessionBucketId(stamped, projects, owners)).toBe(NO_PROJECT_ID)
     expect(sessionMatchesProjectFilter(stamped, [NO_PROJECT_ID], projects, owners)).toBe(true)
+  })
+})
+
+describe('worktreesOwnedByProject', () => {
+  const wt = (path: string, over: Partial<HermesGitWorktree> = {}): HermesGitWorktree => ({
+    branch: baseName(path) ?? null,
+    detached: false,
+    isMain: false,
+    locked: false,
+    path,
+    ...over
+  })
+
+  const main = wt('/repo', { branch: 'main', isMain: true })
+  const marketing = wt('/repo/.worktrees/dept-marketing')
+  const linkedIn = wt('/repo/.worktrees/linked-in')
+  const paper = wt('/repo/.worktrees/paper')
+  const unclaimed = wt('/repo/.worktrees/scratch')
+  const kanban = wt('/repo/.worktrees/t_aaaaaaaa')
+  const all = [main, marketing, linkedIn, paper, unclaimed, kanban]
+
+  const projects = [
+    makeProject('p_root', ['/repo']),
+    makeProject('p_marketing', [
+      '/repo/.worktrees/dept-marketing/departments/marketing',
+      '/repo/.worktrees/dept-marketing',
+      '/repo/.worktrees/linked-in'
+    ]),
+    makeProject('p_legal', ['/repo/.worktrees/paper'])
+  ]
+
+  it('lists only the lanes a project anchored on worktrees owns, not the main checkout or other lanes', () => {
+    expect(worktreesOwnedByProject(all, 'p_marketing', projects)).toEqual([marketing, linkedIn, kanban])
+    expect(worktreesOwnedByProject(all, 'p_legal', projects)).toEqual([paper, kanban])
+  })
+
+  it('keeps the main checkout and unclaimed lanes in the project that owns the repo root', () => {
+    expect(worktreesOwnedByProject(all, 'p_root', projects)).toEqual([main, unclaimed, kanban])
+  })
+
+  it('gives a folder claimed by two projects to the earlier one, like the backend scan order', () => {
+    const tied = [...projects, makeProject('p_late', ['/repo/.worktrees/paper'])]
+
+    expect(worktreesOwnedByProject(all, 'p_legal', tied)).toEqual([paper, kanban])
+    expect(worktreesOwnedByProject(all, 'p_late', tied)).toEqual([kanban])
+  })
+
+  it('ignores archived projects when deciding who owns a lane', () => {
+    const archived = [
+      ...projects.slice(0, 2),
+      { ...makeProject('p_legal', ['/repo/.worktrees/paper']), archived: true }
+    ]
+
+    expect(worktreesOwnedByProject(all, 'p_root', archived)).toEqual([main, paper, unclaimed, kanban])
+  })
+
+  it('leaves the list alone for auto projects, unknown or archived projects, and an empty list', () => {
+    expect(worktreesOwnedByProject(all, null, projects)).toBe(all)
+    expect(worktreesOwnedByProject(all, 'p_missing', projects)).toBe(all)
+    expect(worktreesOwnedByProject(all, 'p_legal', [{ ...projects[2], archived: true }])).toBe(all)
+    expect(worktreesOwnedByProject(undefined, 'p_root', projects)).toBeUndefined()
+    expect(worktreesOwnedByProject([], 'p_root', projects)).toEqual([])
+  })
+
+  it('matches folders spelled with a trailing slash', () => {
+    const slashed = [makeProject('p_root', ['/repo/']), makeProject('p_legal', ['/repo/.worktrees/paper/'])]
+
+    expect(worktreesOwnedByProject(all, 'p_legal', slashed)).toEqual([paper, kanban])
   })
 })
