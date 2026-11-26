@@ -1375,14 +1375,16 @@ def _session_usage_snapshot(session: dict | None) -> dict:
     return dict(mirror_usage) if isinstance(mirror_usage, dict) else {}
 
 
-def _project_info_for_cwd(cwd: str) -> dict | None:
+def _project_info_for_cwd(cwd: str, profile_home: str | os.PathLike[str] | None = None) -> dict | None:
     """The first-class Project owning ``cwd`` (per-profile projects.db) so TUI status, desktop status bar and
-    ``/status`` name the workspace identically. Only explicit named projects resolve."""
+    ``/status`` name the workspace identically. Only explicit named projects resolve. ``profile_home`` is the
+    session owner's home: info is built off-scope (callbacks, lazy replies), where the ambient home is the
+    launch profile's and a same-path project there would be reported instead."""
     if not str(cwd or "").strip():
         return None
     try:
         from hermes_cli import projects_db as pdb
-        with pdb.connect_closing() as conn:
+        with pdb.connect_closing(db_path=Path(profile_home) / "projects.db" if profile_home else None) as conn:
             project = pdb.project_for_path(conn, cwd)
         return None if project is None else {
             "id": project.id, "slug": project.slug, "name": project.name, "primary_path": project.primary_path}
@@ -1482,7 +1484,7 @@ def _session_info(agent, session: dict | None = None) -> dict:
         "yolo": yolo, "approval_mode": approval_mode,
         "tools": dict(mirror.get("tools") or {}) if isinstance(mirror.get("tools"), dict) else {},
         "skills": dict(mirror.get("skills") or {}) if isinstance(mirror.get("skills"), dict) else {},
-        "cwd": cwd, "branch": git_probe.branch(cwd), "project": _project_info_for_cwd(cwd),
+        "cwd": cwd, "branch": git_probe.branch(cwd), "project": _project_info_for_cwd(cwd, sess.get("profile_home")),
         "terminal_backend": _effective_terminal_backend(), "personality": str(personality or ""),
         "running": bool(sess.get("running")), "turn_started_at": _turn_started_at(session),
         "title": _session_live_title(sess, session_key) if session_key else "",

@@ -20,6 +20,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 
 from hermes_cli.session_listing import subagent_listing_scope
+from hermes_cli.timefmt import coerce_epoch
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_gateway import _strip_session_list_rows
 from hermes_cli.web_server_sessions import _listing_filters, _session_latest_descendant, _session_rows
@@ -797,6 +798,12 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
             if projected.get("display_kind") != CONTENT_REFUSED_DISPLAY_KIND:
                 projected.pop("display_kind", None)
         projected_messages.append(projected)
+    # A corrupt stored cell (a finite ``1e100``) is no instant a client clock can render: Desktop's
+    # ``new Date()`` threw RangeError and blanked the transcript. Ship it as unset; the row stays on disk.
+    for projected in projected_messages:
+        if projected.get("timestamp") is not None and coerce_epoch(
+                projected["timestamp"], session_id=projected.get("session_id"), field="message timestamp") is None:
+            projected["timestamp"] = None
     return project_history_commentary(projected_messages, home=home)
 
 
