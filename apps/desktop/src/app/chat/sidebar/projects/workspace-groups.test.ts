@@ -10,6 +10,7 @@ import {
   kanbanWorktreeDir,
   laneSwitchTarget,
   liveSessionProjectId,
+  liveSessionsOwnedByProject,
   mergeRepoWorktreeGroups,
   NO_PROJECT_ID,
   overlayLiveLanes,
@@ -1571,5 +1572,60 @@ describe('worktreesOwnedByProject', () => {
     const slashed = [makeProject('p_root', ['/repo/']), makeProject('p_legal', ['/repo/.worktrees/paper/'])]
 
     expect(worktreesOwnedByProject(all, 'p_legal', slashed)).toEqual([paper, kanban])
+  })
+})
+
+describe('liveSessionsOwnedByProject', () => {
+  const projects = [
+    makeProject('p_root', ['/repo']),
+    makeProject('p_marketing', ['/repo/.worktrees/dept-marketing', '/repo/.worktrees/linked-in']),
+    makeProject('p_legal', ['/repo/.worktrees/paper'])
+  ]
+
+  const rootChat = makeCwdSession('/repo', { git_repo_root: '/repo' })
+  const linkedInChat = makeCwdSession('/repo/.worktrees/linked-in', { git_repo_root: '/repo' })
+  const paperChat = makeCwdSession('/repo/.worktrees/paper/notes', { git_repo_root: '/repo' })
+  const homeChat = makeCwdSession('/repo/.worktrees/linked-in', { git_repo_root: '/repo' })
+
+  const owners = new Map([
+    [rootChat.id, 'p_root'],
+    [linkedInChat.id, 'p_marketing'],
+    [paperChat.id, 'p_legal'],
+    [homeChat.id, NO_PROJECT_ID]
+  ])
+
+  const live = [rootChat, linkedInChat, paperChat, homeChat]
+
+  it('keeps only the rows the tree files under the entered project, whatever lane they sit in', () => {
+    expect(liveSessionsOwnedByProject(live, 'p_marketing', owners, projects)).toEqual([linkedInChat])
+    expect(liveSessionsOwnedByProject(live, 'p_root', owners, projects)).toEqual([rootChat])
+    expect(liveSessionsOwnedByProject(live, 'p_legal', owners, projects)).toEqual([paperChat])
+  })
+
+  it('files a row the tree has not seen yet by the longest folder prefix', () => {
+    const fresh = makeCwdSession('/repo/.worktrees/dept-marketing/departments/marketing')
+    const rows = [...live, fresh]
+
+    expect(liveSessionsOwnedByProject(rows, 'p_marketing', owners, projects)).toEqual([linkedInChat, fresh])
+    expect(liveSessionsOwnedByProject(rows, 'p_root', owners, projects)).toEqual([rootChat])
+  })
+
+  it("finds the owner through a compressed row's lineage", () => {
+    const tip = makeCwdSession('/repo/.worktrees/linked-in', { _lineage_root_id: linkedInChat.id })
+
+    expect(liveSessionsOwnedByProject([tip], 'p_marketing', owners, projects)).toEqual([tip])
+    expect(liveSessionsOwnedByProject([tip], 'p_root', owners, projects)).toEqual([])
+  })
+
+  it('keeps unseen rows for a project with no folders of its own (auto projects), like overlayLiveLanes', () => {
+    const fresh = makeCwdSession('/repo/.worktrees/scratch')
+
+    expect(liveSessionsOwnedByProject([rootChat, fresh], 'p_auto', owners, projects)).toEqual([fresh])
+  })
+
+  it('leaves the rows alone for Home and another gateway, and passes empty input through', () => {
+    expect(liveSessionsOwnedByProject(live, null, owners, projects)).toBe(live)
+    expect(liveSessionsOwnedByProject(undefined, 'p_root', owners, projects)).toBeUndefined()
+    expect(liveSessionsOwnedByProject([], 'p_root', owners, projects)).toEqual([])
   })
 })

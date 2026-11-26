@@ -672,6 +672,41 @@ function ownerOf(owners: ReadonlyMap<string, string>, session: SessionInfo): str
   return undefined
 }
 
+/**
+ * The live rows an entered project's per-repo overlay may place. `overlayRepoLanes`
+ * files every live row under the repo root into a lane, creating the lane when
+ * missing, so with several projects over one repo (one per department, each on
+ * its own worktree) every entered project drew every lane holding a recent chat.
+ * A row stays when the backend tree files it here (`owners`, the same map
+ * `overlayLiveLanes` filters by) or, when the tree has not seen it yet (a
+ * just-created chat), when the longest-prefix folder rule ({@link
+ * liveSessionProjectId}) does. `projectId` null (Home, another gateway's project)
+ * returns `live` unchanged; for a project missing from `explicitProjects` (auto
+ * projects) unseen rows stay, as `overlayLiveLanes` keeps them.
+ */
+export function liveSessionsOwnedByProject(
+  live: SessionInfo[] | undefined,
+  projectId: null | string,
+  owners: ReadonlyMap<string, string>,
+  explicitProjects: ProjectInfo[]
+): SessionInfo[] | undefined {
+  if (!live?.length || !projectId) {
+    return live
+  }
+
+  const explicit = explicitProjects.some(project => project.id === projectId && !project.archived)
+
+  return live.filter(session => {
+    const owner = ownerOf(owners, session)
+
+    if (owner) {
+      return owner === projectId
+    }
+
+    return !explicit || liveSessionProjectId(session, explicitProjects) === projectId
+  })
+}
+
 /** Rows minus any that repeat an earlier row's conversation (first wins). */
 function uniqueConversations(rows: SessionInfo[], ownerKey?: SessionOwnerKey): SessionInfo[] {
   const seen = new Set<string>()

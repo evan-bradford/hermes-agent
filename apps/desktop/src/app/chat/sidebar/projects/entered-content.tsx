@@ -18,7 +18,7 @@ import {
 } from '@/store/layout'
 import { notifyError } from '@/store/notifications'
 import type { AgentProfileRoute } from '@/store/profile'
-import { $projects, removeWorktreePath } from '@/store/projects'
+import { $projectOwnerBySessionId, $projects, removeWorktreePath } from '@/store/projects'
 
 import { SidebarRowStack } from '../chrome'
 
@@ -26,6 +26,7 @@ import { ownedNewSessionHandlers, projectOwnerRoute } from './gateway-project-ro
 import { PROJECT_SESSION_PAGE, useRevealedRows, useWorkspaceNodeOpen } from './model'
 import { SidebarWorkspaceGroup } from './workspace-group'
 import {
+  liveSessionsOwnedByProject,
   mergeRepoWorktreeGroups,
   overlayRepoLanes,
   type SidebarProjectTree,
@@ -57,9 +58,16 @@ export function EnteredProjectContent({
   liveSessions?: SessionInfo[]
   removedSessionIds?: ReadonlySet<string>
 }) {
-  // `git worktree list` is repo-wide; list only the lanes this project owns.
+  // `git worktree list` and the live rows are repo-wide; keep only this project's lanes and chats.
   const explicitProjects = useStore($projects)
+  const sessionOwners = useStore($projectOwnerBySessionId)
   const lanesOwnerId = project.isAuto || project.isNoProject || project.connectionId ? null : project.id
+  const rowsOwnerId = project.isNoProject || project.connectionId ? null : project.id
+
+  const projectLiveSessions = useMemo(
+    () => liveSessionsOwnedByProject(liveSessions, rowsOwnerId, sessionOwners, explicitProjects),
+    [liveSessions, rowsOwnerId, sessionOwners, explicitProjects]
+  )
 
   if (!project.repos.length) {
     return null
@@ -82,7 +90,7 @@ export function EnteredProjectContent({
             repo.path ? worktreesOwnedByProject(repoWorktrees?.[repo.path], lanesOwnerId, explicitProjects) : undefined
           }
           key={repo.id}
-          liveSessions={liveSessions}
+          liveSessions={projectLiveSessions}
           onNewSession={owned.onNewSession}
           onNewSessionSplit={owned.onNewSessionSplit}
           owner={projectOwnerRoute(project)}
